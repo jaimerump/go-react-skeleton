@@ -36,9 +36,16 @@ then build features on top following the processes below.
 ├── scripts/                  # dev tooling, e.g. new_migration.sh
 └── docs/
     ├── processes/            # how we work (read these)
+    ├── architecture/         # how the system is built (e.g. local-dev.md)
     ├── decisions/            # Architecture Decision Records (NNNN-<slug>.md)
     └── postmortems/          # incident postmortems (NNNN-<slug>.md)
 ```
+
+## Local development
+
+`tilt up` brings up the whole stack (`db → migrations → seeding → api → ui`, plus the worker) with
+hot reload; `INSTANCE=2 tilt up` runs an isolated second stack in parallel. See
+**[docs/architecture/local-dev.md](./docs/architecture/local-dev.md)**.
 
 ## How we work
 

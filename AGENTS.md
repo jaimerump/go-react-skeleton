@@ -16,6 +16,10 @@ building features on top of it.
 - **Infra → `infra/`**, **dev scripts → `scripts/`**.
 - See [README.md](./README.md) for the full layout map.
 
+**Running locally:** `tilt up` (Docker Compose orchestrated by Tilt, with hot reload); multiple
+isolated instances via `INSTANCE=N tilt up`. See
+[docs/architecture/local-dev.md](./docs/architecture/local-dev.md).
+
 ## How work is tracked
 
 Every feature starts from a **customer requirement** — the real-world need, not the implementation —
