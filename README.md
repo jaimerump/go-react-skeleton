@@ -43,7 +43,7 @@ then build features on top following the processes below.
 
 ## Local development
 
-`tilt up` brings up the whole stack (`db → migrations → seeding → api → ui`, plus the worker) with
+`tilt up` brings up the whole stack (`db → migrations → seeding → api → web`, plus the worker) with
 hot reload; `INSTANCE=2 tilt up` runs an isolated second stack in parallel. See
 **[docs/architecture/local-dev.md](./docs/architecture/local-dev.md)**.
 

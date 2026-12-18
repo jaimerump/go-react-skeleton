@@ -1,0 +1,12 @@
+# The Go image only needs ./api. Keep the build context small.
+web/
+docs/
+scripts/
+infra/
+.git/
+.context/
+*.md
+.env
+Tiltfile
+docker-compose*.yaml
+api/tmp/

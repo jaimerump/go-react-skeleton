@@ -1,0 +1,99 @@
+# Base local-dev stack: db -> migrations -> seeding -> api -> web.
+#
+# Container ports are fixed; the host side of each mapping comes from the
+# Tilt/Compose port formula (${*_PORT}). Boot order is expressed with
+# depends_on *conditions* for plain `docker compose up`; Tilt ignores these and
+# re-declares the order via resource_deps (see the Tiltfile).
+#
+# The LocalStack overlay + worker and multi-instance lifecycle scripts are
+# deferred to issue #10.
+
+x-api-build: &api-build
+  context: .
+  dockerfile: Dockerfile
+  target: dev
+
+x-db-url: &db-url ${DATABASE_URL:-postgres://app:localdev@db:5432/app?sslmode=disable}
+
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-app}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-localdev}
+      POSTGRES_DB: ${POSTGRES_DB:-app}
+    ports:
+      - "${DB_PORT:-5432}:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-app} -d ${POSTGRES_DB:-app}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  migrations:
+    image: ${API_IMAGE:-skeleton-api}
+    build: *api-build
+    command: ["go", "run", "./cmd/migrate"]
+    environment:
+      DATABASE_URL: *db-url
+    restart: "no"
+    depends_on:
+      db:
+        condition: service_healthy
+
+  seeding:
+    image: ${API_IMAGE:-skeleton-api}
+    build: *api-build
+    command: ["go", "run", "./cmd/seed"]
+    environment:
+      DATABASE_URL: *db-url
+    restart: "no"
+    depends_on:
+      migrations:
+        condition: service_completed_successfully
+
+  api:
+    image: ${API_IMAGE:-skeleton-api}
+    build: *api-build
+    environment:
+      APP_NAME: ${APP_NAME:-go-react-skeleton}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+    ports:
+      - "${API_PORT:-8000}:8000"
+    volumes:
+      - ./api:/app
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8000/healthz || exit 1"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    depends_on:
+      seeding:
+        condition: service_completed_successfully
+
+  web:
+    image: ${WEB_IMAGE:-skeleton-web}
+    build:
+      context: ./web
+      dockerfile: Dockerfile
+      target: dev
+    environment:
+      # Browser calls relative /api; the Vite dev proxy forwards to the api
+      # container. Kept empty on purpose (ADR 0004 / ADR 0005).
+      VITE_API_URL: ""
+      # Host port, used only so the HMR websocket connects back through the mapping.
+      WEB_PORT: ${WEB_PORT:-8080}
+    ports:
+      - "${WEB_PORT:-8080}:5173"
+    volumes:
+      - ./web/src:/app/src
+      - web_node_modules:/app/node_modules
+    depends_on:
+      api:
+        condition: service_healthy
+
+volumes:
+  postgres_data:
+  web_node_modules:
