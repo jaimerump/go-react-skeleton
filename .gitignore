@@ -1,0 +1,13 @@
+# macOS
+.DS_Store
+
+# Local env (generated from .env.template by scripts/generate-env.sh)
+.env
+
+# air hot-reload build output
+api/tmp/
+
+# Frontend build artifacts / deps
+web/node_modules/
+web/dist/
+web/*.tsbuildinfo
