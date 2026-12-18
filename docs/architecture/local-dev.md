@@ -11,7 +11,7 @@ below are the chosen defaults, but the *patterns* are what matter — see
 
 ## What you get
 
-- `tilt up` → the whole stack (`db → migrations → seeding → api → ui`, plus the SQS worker under the
+- `tilt up` → the whole stack (`db → migrations → seeding → api → web`, plus the SQS worker under the
   LocalStack overlay) with **hot reload** on the Go backend (via [air](https://github.com/air-verse/air))
   and the React frontend (Vite).
 - **Multiple isolated environments in parallel** — `INSTANCE=2 tilt up` gives its own ports,
@@ -40,10 +40,10 @@ non-Docker work; the image builds handle them otherwise.
 
 ```
 Tiltfile                           # dev orchestrator (the brain)
-docker-compose.yaml                # base: db, migrations, seeding, api, ui
+docker-compose.yaml                # base: db, migrations, seeding, api, web
 docker-compose.localstack.yaml     # + localstack (sqs,s3), localstack-init, worker
 Dockerfile                         # Go API/worker image (multi-stage; dev target runs air)
-ui/Dockerfile                      # UI image (deps → dev → build → production/nginx)
+web/Dockerfile                     # web image (deps → dev → build → production/nginx)
 .env.template                      # env with {{PLACEHOLDER}} secrets
 scripts/generate-env.sh            # render .env (or copy ~/.<app>/.env)
 scripts/run-with-env.sh            # source .env, exec a command
@@ -57,14 +57,14 @@ scripts/tilt-cleanup-all.sh        # tear down every instance (safe, name-filter
 ## Compose base + overlay model
 
 **Base (`docker-compose.yaml`)** defines five services and named volumes (`postgres_data`,
-`ui_node_modules`):
+`web_node_modules`):
 
 - **db** — `postgres:16`, healthcheck `pg_isready`, port `${DB_PORT:-5432}:5432`.
 - **migrations** — the API image running `goose up` against `api/migrations/`; **one-shot**.
 - **seeding** — the API image running the seed command; **one-shot**.
 - **api** — built from `./Dockerfile` (`target: dev`, running air); healthcheck on `/healthz`; port
   `${API_PORT:-8000}`. Bind-mounts the repo so air sees source edits.
-- **ui** — built from `./ui/Dockerfile` (`target: dev`); port `${UI_PORT:-8080}`. `VITE_API_URL` is
+- **web** — built from `./web/Dockerfile` (`target: dev`); port `${WEB_PORT:-8080}`. `VITE_API_URL` is
   intentionally **empty** so the browser calls relative `/api` and the Vite dev proxy forwards to the
   API (no CORS, no hardcoded host).
 
@@ -73,7 +73,7 @@ healthchecks and are awaited with `condition: service_healthy`; one-shot jobs wi
 `condition: service_completed_successfully`:
 
 ```
-db (healthy) → migrations (completed) → seeding (completed) → api (healthy) → ui
+db (healthy) → migrations (completed) → seeding (completed) → api (healthy) → web
 ```
 
 **Overlay (`docker-compose.localstack.yaml`)** adds `localstack` (sqs+s3) + `localstack-init`
@@ -104,9 +104,9 @@ overrides what it changes.
       live_update=[sync('./api', '/app'),
                    run('go mod download', trigger=['./api/go.mod', './api/go.sum'])])
 
-  docker_build(ui_image, './ui', dockerfile='./ui/Dockerfile', target='dev',
-      live_update=[sync('./ui/src', '/app/src'),
-                   run('npm install', trigger=['./ui/package.json'])])
+  docker_build(web_image, './web', dockerfile='./web/Dockerfile', target='dev',
+      live_update=[sync('./web/src', '/app/src'),
+                   run('npm install', trigger=['./web/package.json'])])
   ```
   (A file must match a `sync` step for a Live Update; otherwise Tilt does a full rebuild.)
 - **Resource ordering — the key non-obvious point.** Because Tilt ignores Compose `depends_on`
@@ -130,16 +130,16 @@ source of truth** — the Tiltfile and the scripts all use it, never hardcode pe
 port_offset     = (instance - 1) * port_increment
 db_port         = 5432  + port_offset
 api_port        = 8000  + port_offset
-ui_port         = 8080  + port_offset
+web_port        = 8080  + port_offset
 localstack_port = 4566  + port_offset
 tilt_port       = 10350 + port_offset
 ```
 
-All ports are pushed into `os.environ` (`DB_PORT`, `API_PORT`, …) for Compose to interpolate. Two
-increment regimes coexist:
+All ports are pushed into `os.environ` (`DB_PORT`, `API_PORT`, `WEB_PORT`, …) for Compose to
+interpolate. Two increment regimes coexist:
 
 - **Sparse — `increment=100`, instances 1–5 (default).** Wide gaps per instance; instance 2 → API
-  8100, UI 8180.
+  8100, web 8180.
 - **Dense — `increment=1`, instances 1–99.** For packing many instances; used by `tilt-auto.sh`.
 
 Isolation is completed by a per-instance project name + image suffix (what the cleanup scripts key
@@ -206,7 +206,7 @@ commented-out as living documentation. `scripts/run-with-env.sh` sources `.env` 
   compose files per mode.
 - **Empty `VITE_API_URL`** + a dev proxy keeps the frontend host-agnostic and CORS-free across every
   instance/port.
-- **Bind-mount for live reload:** mount the repo so air (Go) and Vite (UI) see edits without a
+- **Bind-mount for live reload:** mount the repo so air (Go) and Vite (web) see edits without a
   rebuild; keep dependency installs (`go mod download` / `npm install`) behind `live_update` triggers.
 - **Port math is the single source of truth** — derive every per-instance port from the formula,
   never hardcode.
