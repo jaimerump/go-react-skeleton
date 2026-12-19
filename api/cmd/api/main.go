@@ -1,12 +1,17 @@
-// Command api is the HTTP API entrypoint. In this skeleton it serves only the
-// /healthz endpoint that the local-dev stack (docker-compose / Tilt) uses as
-// its health contract; feature routes are wired up in the API/worker issue.
+// Command api is the HTTP API entrypoint. It serves the /healthz health
+// contract used by the local-dev stack, the example greeting route, and the
+// code-first OpenAPI spec (ADR 0004) at /openapi.json plus docs at /docs.
+//
+// Run with -dump-openapi to print the generated OpenAPI document to stdout and
+// exit without starting the server; scripts/gen-openapi.sh uses this to refresh
+// the committed api/openapi.json.
 package main
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
+	"flag"
+	"fmt"
 	"net/http"
 	"os"
 	"os/signal"
@@ -14,22 +19,32 @@ import (
 	"time"
 
 	"github.com/jaimerump/go-react-skeleton/api/internal/config"
+	"github.com/jaimerump/go-react-skeleton/api/internal/httpapi"
 	"github.com/jaimerump/go-react-skeleton/api/internal/logging"
+	"github.com/jaimerump/go-react-skeleton/api/internal/services/greeting"
 )
 
 func main() {
+	dumpOpenAPI := flag.Bool("dump-openapi", false, "print the OpenAPI spec to stdout and exit")
+	flag.Parse()
+
 	cfg := config.Load()
 	logger := logging.New(cfg.LogLevel)
 
+	srv := httpapi.New(logger, greeting.NewService(logger))
+
+	if *dumpOpenAPI {
+		spec, err := srv.OpenAPIJSON()
+		if err != nil {
+			logger.Error("dump openapi", "error", err)
+			os.Exit(1)
+		}
+		fmt.Println(string(spec))
+		return
+	}
+
 	addr := ":" + getenv("API_PORT", "8000")
-
-	mux := http.NewServeMux()
-	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]string{"status": "ok"})
-	})
-
-	srv := &http.Server{Addr: addr, Handler: mux}
+	httpServer := &http.Server{Addr: addr, Handler: srv.Handler}
 
 	// Shut the server down cleanly on SIGINT/SIGTERM so container stops are fast.
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
@@ -37,7 +52,7 @@ func main() {
 
 	go func() {
 		logger.Info("api listening", "addr", addr, "app", cfg.AppName)
-		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		if err := httpServer.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			logger.Error("api server failed", "error", err)
 			os.Exit(1)
 		}
@@ -48,7 +63,7 @@ func main() {
 
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	if err := srv.Shutdown(shutdownCtx); err != nil {
+	if err := httpServer.Shutdown(shutdownCtx); err != nil {
 		logger.Error("api shutdown failed", "error", err)
 		os.Exit(1)
 	}
