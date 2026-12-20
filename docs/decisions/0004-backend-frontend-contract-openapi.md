@@ -17,7 +17,7 @@ The epic's default proposal is an OpenAPI spec served by the API plus a generate
   OpenAPI 3.1 spec is **generated from that code**, not hand-written.
 - **Generation/serving (Go side): [huma](https://huma.rocks) v2.** Operations are registered with
   `huma.Register` over a standard router (chi via `humachi`, or the stdlib `net/http` mux via
-  `humago` — router choice is finalized in issue #5). huma derives request/response JSON Schema from
+  `humago` — issue #5 finalized this as `humago` over the stdlib `net/http` mux). huma derives request/response JSON Schema from
   Go structs, **auto-generates the OpenAPI 3.1 document, and serves it** (e.g. at `/openapi.json`,
   with interactive docs). Each operation handler stays thin and calls into a service (ADR 0001).
 - **Committed spec artifact.** The build also **emits `api/openapi.json`** (from the same huma
