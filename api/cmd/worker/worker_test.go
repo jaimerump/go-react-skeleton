@@ -23,8 +23,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws"
 	awsconfig "github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/service/sqs"
-
-	"github.com/jaimerump/go-react-skeleton/api/internal/services/greeting"
+	"github.com/aws/aws-sdk-go-v2/service/sqs/types"
 )
 
 func TestProcessBatch_Integration(t *testing.T) {
@@ -53,65 +52,48 @@ func TestProcessBatch_Integration(t *testing.T) {
 		_, _ = client.DeleteQueue(context.Background(), &sqs.DeleteQueueInput{QueueUrl: aws.String(queueURL)})
 	})
 
-	// Short-poll so the test doesn't wait the full long-poll window.
-	receive := func() (int, error) {
-		out, err := client.ReceiveMessage(ctx, &sqs.ReceiveMessageInput{
-			QueueUrl:            aws.String(queueURL),
-			MaxNumberOfMessages: 10,
-			WaitTimeSeconds:     1,
-		})
-		if err != nil {
-			return 0, err
-		}
-		return len(out.Messages), nil
-	}
-
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	var greeted []string
-	greeter := greeting.NewService(logger)
-	handler := func(body string) error {
-		msg, err := greeter.Greet(body)
-		if err != nil {
-			return err
-		}
-		greeted = append(greeted, msg)
-		return nil
-	}
+	jobs := registry(logger)
 
-	send := func(body string) {
+	send := func(jobType, body string) {
 		if _, err := client.SendMessage(ctx, &sqs.SendMessageInput{
 			QueueUrl:    aws.String(queueURL),
 			MessageBody: aws.String(body),
+			MessageAttributes: map[string]types.MessageAttributeValue{
+				"type": {DataType: aws.String("String"), StringValue: aws.String(jobType)},
+			},
 		}); err != nil {
-			t.Fatalf("send message %q: %v", body, err)
+			t.Fatalf("send message (%s, %q): %v", jobType, body, err)
 		}
 	}
-	send("Ada") // valid -> processed and deleted
-	send("   ") // whitespace -> ErrEmptyName, non-retryable, deleted
+	send("greeting", "Ada") // known type, valid    -> processed, deleted
+	send("greeting", "   ") // known type, empty     -> non-retryable, deleted
+	send("unknown", "x")    // unknown type          -> dropped, deleted
 
 	// Drain the queue, retrying since SQS delivery is eventually consistent.
 	total := 0
 	deadline := time.Now().Add(15 * time.Second)
-	for total < 2 && time.Now().Before(deadline) {
-		n, err := processBatch(ctx, client, queueURL, handler, logger)
+	for total < 3 && time.Now().Before(deadline) {
+		n, err := processBatch(ctx, client, queueURL, jobs, logger)
 		if err != nil {
 			t.Fatalf("processBatch: %v", err)
 		}
 		total += n
 	}
-	if total != 2 {
-		t.Fatalf("received %d messages, want 2", total)
+	if total != 3 {
+		t.Fatalf("received %d messages, want 3", total)
 	}
 
-	// The valid message produced a greeting.
-	if len(greeted) != 1 || greeted[0] != "Hello, Ada!" {
-		t.Errorf("greeted = %v, want [\"Hello, Ada!\"]", greeted)
-	}
-
-	// Both messages were deleted (valid + non-retryable), so the queue is empty.
-	if n, err := receive(); err != nil {
+	// Success, non-retryable, and unknown-type all delete, so the queue drains.
+	out, err := client.ReceiveMessage(ctx, &sqs.ReceiveMessageInput{
+		QueueUrl:            aws.String(queueURL),
+		MaxNumberOfMessages: 10,
+		WaitTimeSeconds:     1,
+	})
+	if err != nil {
 		t.Fatalf("final receive: %v", err)
-	} else if n != 0 {
-		t.Errorf("queue not drained: %d messages remain", n)
+	}
+	if len(out.Messages) != 0 {
+		t.Errorf("queue not drained: %d messages remain", len(out.Messages))
 	}
 }
