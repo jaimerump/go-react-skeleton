@@ -31,7 +31,9 @@ func main() {
 	cfg := config.Load()
 	logger := logging.New(cfg.LogLevel)
 
-	srv := httpapi.New(logger, greeting.NewService(logger))
+	srv := httpapi.New(logger, httpapi.Services{
+		Greeting: greeting.NewService(logger),
+	})
 
 	if *dumpOpenAPI {
 		spec, err := srv.OpenAPIJSON()

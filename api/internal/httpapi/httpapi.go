@@ -1,18 +1,19 @@
 // Package httpapi builds the skeleton's HTTP API: the router, base middleware,
-// the /healthz health contract, and the example route wired to a service. It is
-// shared by cmd/api (which serves it) and the -dump-openapi path (which emits
-// the committed spec), so both describe the exact same operations.
+// the /healthz health contract, and the domain routes wired to their services.
+// It is shared by cmd/api (which serves it) and the -dump-openapi path (which
+// emits the committed spec), so both describe the exact same operations.
 //
 // Per ADR 0004 the API is code-first OpenAPI via huma v2 over the standard
 // library net/http mux (the humago adapter); huma derives the OpenAPI 3.1
 // document from the Go types and serves it at /openapi.json (plus /docs).
 // Per ADR 0001 handlers stay thin and call into internal/services.
+//
+// Adding a domain: give it a field on Services, a register<Domain> call in New,
+// and a sibling file (e.g. greeting.go) holding that function and its types.
 package httpapi
 
 import (
-	"context"
 	"encoding/json"
-	"errors"
 	"log/slog"
 	"net/http"
 	"time"
@@ -23,6 +24,14 @@ import (
 	"github.com/jaimerump/go-react-skeleton/api/internal/services/greeting"
 )
 
+// Services holds the service-layer dependencies the API's routes call into.
+// Add one field per domain as the API grows; New reads them when registering
+// routes. Passing a struct (rather than positional params) keeps New's
+// signature stable as domains are added.
+type Services struct {
+	Greeting *greeting.Service
+}
+
 // Server bundles the fully-wired HTTP handler with the huma API model it was
 // built from, so the OpenAPI spec can be emitted without starting the server.
 type Server struct {
@@ -30,10 +39,9 @@ type Server struct {
 	api     huma.API
 }
 
-// New builds the API handler with its routes and middleware. The greeting
-// service is injected per ADR 0001; add further services as parameters as the
-// surface grows.
-func New(logger *slog.Logger, greeter *greeting.Service) *Server {
+// New builds the API handler with its routes and middleware. Services carries
+// the injected service-layer dependencies (ADR 0001).
+func New(logger *slog.Logger, svc Services) *Server {
 	mux := http.NewServeMux()
 	api := humago.New(mux, huma.DefaultConfig("go-react-skeleton", "0.1.0"))
 
@@ -45,7 +53,8 @@ func New(logger *slog.Logger, greeter *greeting.Service) *Server {
 		_ = json.NewEncoder(w).Encode(map[string]string{"status": "ok"})
 	})
 
-	registerGreeting(api, greeter)
+	// One register<Domain> call per domain; each lives in its own file.
+	registerGreeting(api, svc.Greeting)
 
 	handler := recoverMiddleware(logger)(logMiddleware(logger)(mux))
 	return &Server{Handler: handler, api: api}
@@ -55,40 +64,6 @@ func New(logger *slog.Logger, greeter *greeting.Service) *Server {
 // form committed to api/openapi.json (ADR 0004).
 func (s *Server) OpenAPIJSON() ([]byte, error) {
 	return json.MarshalIndent(s.api.OpenAPI(), "", "  ")
-}
-
-// greetingOutput is the response body for the example route.
-type greetingOutput struct {
-	Body struct {
-		Message string `json:"message" example:"Hello, Ada!" doc:"The greeting"`
-	}
-}
-
-// registerGreeting wires the example operation to the greeting service. It
-// demonstrates mapping the service's sentinel error to an HTTP status (ADR
-// 0001): ErrEmptyName becomes a 400.
-func registerGreeting(api huma.API, greeter *greeting.Service) {
-	huma.Register(api, huma.Operation{
-		OperationID: "get-greeting",
-		Method:      http.MethodGet,
-		Path:        "/greeting/{name}",
-		Summary:     "Get a greeting",
-		Description: "Return a greeting for the given name. The example route of the skeleton.",
-		Tags:        []string{"Greetings"},
-	}, func(_ context.Context, input *struct {
-		Name string `path:"name" doc:"Name to greet"`
-	}) (*greetingOutput, error) {
-		msg, err := greeter.Greet(input.Name)
-		if err != nil {
-			if errors.Is(err, greeting.ErrEmptyName) {
-				return nil, huma.Error400BadRequest("name must not be empty")
-			}
-			return nil, err
-		}
-		resp := &greetingOutput{}
-		resp.Body.Message = msg
-		return resp, nil
-	})
 }
 
 // statusRecorder captures the response status code for request logging.

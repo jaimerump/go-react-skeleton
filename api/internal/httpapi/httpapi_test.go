@@ -14,7 +14,7 @@ import (
 // newTestServer builds a Server with a logger that discards output.
 func newTestServer() *Server {
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	return New(logger, greeting.NewService(logger))
+	return New(logger, Services{Greeting: greeting.NewService(logger)})
 }
 
 func TestRoutes(t *testing.T) {
